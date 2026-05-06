@@ -35,7 +35,7 @@ Add the GitHub Packages repository and the SDK dependency to your `pom.xml`:
     <dependency>
         <groupId>eu.webrobot</groupId>
         <artifactId>webrobot-jersey-plugin-sdk</artifactId>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
         <scope>provided</scope>
     </dependency>
 
@@ -189,18 +189,90 @@ Optional<String> key = ctx.credentials().apiKey("openai");
 boolean hasAws       = ctx.credentials().hasCredentials("aws");
 ```
 
-### `ctx.dataSource()` — JDBC DataSource
+### `ctx.dataSource()` — raw JDBC DataSource
 
 ```java
-// Run Flyway migrations (declared in manifest.json dbMigrations)
-// The platform runs them automatically — you rarely need this directly.
-// For direct access:
+// Power-user path. For typical query/execute/transaction usage, prefer ctx.db() (v0.2+).
 try (Connection conn = ctx.dataSource().getConnection()) {
     // execute plugin-specific queries
 }
 ```
 
 > Prefix your tables with the plugin ID to avoid conflicts: `my_plugin_orders`, `my_plugin_logs`.
+
+### `ctx.db()` — high-level DB access *(v0.2.0+)*
+
+The 95%-case helper that wraps `dataSource()` with parameter-bound query/execute/transaction methods. Eliminates per-endpoint JDBC boilerplate.
+
+```java
+// SELECT — returns ordered maps
+List<Map<String, Object>> rows = ctx.db().query(
+    "SELECT id, name FROM my_plugin_items WHERE org_id = ? AND status = ?",
+    List.of(orgId, "active"));
+
+// INSERT/UPDATE/DELETE
+int affected = ctx.db().execute(
+    "UPDATE my_plugin_items SET status = ? WHERE id = ?",
+    List.of("archived", itemId));
+
+// INSERT with generated key (use RETURNING id in SQL)
+long newId = ctx.db().insertReturning(
+    "INSERT INTO my_plugin_items (org_id, name) VALUES (?, ?) RETURNING id",
+    List.of(orgId, "new item"));
+
+// Multi-statement transaction — auto-commit on return, rollback on throw
+ctx.db().transaction(conn -> {
+    // use conn.prepareStatement(...) here
+    return null;
+});
+```
+
+Parameter binding supports `null`, primitives, `String`, `java.util.Date`, `Timestamp`, `BigDecimal`, `byte[]`. For Postgres `jsonb` use `?::jsonb` in the SQL and pass a JSON `String`.
+
+### `ctx.orgContext(req)` — multi-tenancy context *(v0.2.0+)*
+
+Resolves the organization and user identity from the JWT-validated request attributes. Use `organizationId()` for ALL DB query scoping — never trust an org ID from request body or query params.
+
+```java
+@GET
+@Path("/items")
+public Response listItems(@Context HttpServletRequest req) {
+    OrgContext octx = ctx.orgContext(req);
+    if (!octx.isResolved()) return Response.status(401).build();
+
+    String orgId = octx.organizationId();
+    boolean isAdmin = octx.roles().contains("admin");
+
+    return Response.ok(ctx.db().query(
+        "SELECT * FROM my_plugin_items WHERE org_id = ? ORDER BY created_at DESC LIMIT 100",
+        List.of(orgId))).build();
+}
+```
+
+### `@OrgScoped` — declarative multi-tenancy guard *(v0.2.0+)*
+
+Annotate resource classes or methods to fail-fast (HTTP 401) when no org context is resolved. Eliminates the manual `if (!isResolved())` check on every endpoint.
+
+```java
+@Path("/webrobot/api/my-plugin")
+@OrgScoped                                      // applies to all methods
+public class MyPlugin extends WebroPlugin {
+
+    @GET @Path("/items")
+    public Response items(@Context HttpServletRequest req) {
+        // OrgContext is guaranteed resolved here — filter would have rejected otherwise
+        String orgId = ctx.orgContext(req).organizationId();
+        return Response.ok(ctx.db().query("...", List.of(orgId))).build();
+    }
+
+    @GET @Path("/admin-only")
+    @OrgScoped(requireUser = true)              // also requires authenticated user
+    public Response adminOnly(@Context HttpServletRequest req) { ... }
+
+    @GET @Path("/health")                       // no annotation = public
+    public Response health() { ... }
+}
+```
 
 ### `ctx.config()` — platform configuration
 

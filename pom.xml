@@ -6,7 +6,7 @@
 
     <groupId>eu.webrobot</groupId>
     <artifactId>webrobot-jersey-plugin-sdk</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <packaging>jar</packaging>
 
     <name>WebRobot Jersey Plugin SDK</name>
@@ -31,6 +31,15 @@
 
         <!-- JDBC DataSource interface — part of the JDK, no extra dep -->
         <!-- javax.sql.DataSource is in the JDK — no explicit dependency needed -->
+
+        <!-- Servlet API — needed for HttpServletRequest in OrgContext resolution.
+             Provided by the platform / servlet container at runtime. -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <version>4.0.1</version>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 
     <distributionManagement>
